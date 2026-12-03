@@ -54,7 +54,7 @@ def get_blocks(
             markdown(
                 f"*No issues found for `{search_query_escaped}`*{NL}"
                 if search_query
-                else "*No issues found*{NL}"
+                else f"*No issues found*{NL}"
             )
         ]
 

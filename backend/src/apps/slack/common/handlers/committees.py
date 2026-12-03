@@ -54,7 +54,7 @@ def get_blocks(
             markdown(
                 f"*No committees found for `{search_query_escaped}`*{NL}"
                 if search_query
-                else "*No committees found*{NL}"
+                else f"*No committees found*{NL}"
             )
         ]
 
