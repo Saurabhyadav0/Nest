@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from django.conf import settings
 from django.template.defaultfilters import pluralize
 
@@ -90,7 +92,7 @@ def get_blocks(
             markdown(
                 f"⚠️ *Extended search over {Committee.active_committees_count()} OWASP committees "
                 f"is available at <{get_absolute_url('/committees')}"
-                f"?q={search_query}|{settings.SITE_NAME}>*{NL}"
+                f"?q={quote(search_query)}|{settings.SITE_NAME}>*{NL}"
                 f"{FEEDBACK_SHARING_INVITE}"
             )
         )

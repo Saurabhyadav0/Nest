@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from django.conf import settings
 
 from apps.common.constants import NL
@@ -109,7 +111,7 @@ def get_blocks(
         blocks.append(
             markdown(
                 f"⚠️ *Extended search over OWASP community users is available at "
-                f"<{get_absolute_url('/members')}?q={search_query}|{settings.SITE_NAME}>*{NL}"
+                f"<{get_absolute_url('/members')}?q={quote(search_query)}|{settings.SITE_NAME}>*{NL}"
                 f"{FEEDBACK_SHARING_INVITE}"
             )
         )
