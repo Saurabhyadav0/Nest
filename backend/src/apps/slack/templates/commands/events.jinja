@@ -4,8 +4,12 @@
 _{%- if event.start_date and event.end_date -%}
     {%- if event.start_date == event.end_date -%}
  {{ event.start_date.strftime('%b %-d, %Y') }}
+    {%- elif event.start_date.year != event.end_date.year -%}
+ {{ event.start_date.strftime('%b %-d, %Y') }} — {{ event.end_date.strftime('%b %-d, %Y') }}
+    {%- elif event.start_date.month != event.end_date.month -%}
+ {{ event.start_date.strftime('%b %-d') }} — {{ event.end_date.strftime('%b %-d, %Y') }}
     {%- else -%}
- {{ event.start_date.strftime('%b') }} {{ event.start_date.strftime('%-d') }} — {{ event.end_date.strftime('%-d') }}, {{ event.end_date.strftime('%Y') }}
+ {{ event.start_date.strftime('%b %-d') }} — {{ event.end_date.strftime('%-d, %Y') }}
     {%- endif -%}
 {%- else -%}
  {{ event.start_date.strftime('%b %-d, %Y') }}

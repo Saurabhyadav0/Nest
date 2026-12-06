@@ -143,6 +143,40 @@ class TestEventsHandler:
                         break
             assert footer_found, "Footer not found in any block"
 
+    @pytest.mark.parametrize(
+        ("start_date", "end_date", "expected"),
+        [
+            ("2027-05-26", "2027-05-30", "_May 26 — 30, 2027 |"),
+            ("2026-11-30", "2026-12-03", "_Nov 30 — Dec 3, 2026 |"),
+            ("2026-12-30", "2027-01-02", "_Dec 30, 2026 — Jan 2, 2027 |"),
+        ],
+    )
+    @patch("apps.slack.commands.events.get_events_data")
+    @override_settings(SLACK_COMMANDS_ENABLED=True)
+    def test_date_range(
+        self,
+        mock_get_events_data,
+        start_date,
+        end_date,
+        expected,
+        mock_slack_client,
+        mock_slack_command,
+    ):
+        mock_get_events_data.return_value = [
+            MockEvent(
+                name="OWASP Event",
+                start_date=start_date,
+                end_date=end_date,
+                location="Online",
+                url="https://example.com/event",
+                description="",
+            )
+        ]
+        Events().handler(ack=MagicMock(), command=mock_slack_command, client=mock_slack_client)
+
+        sent_blocks = mock_slack_client.chat_postMessage.call_args[1]["blocks"]
+        assert any(expected in block.get("text", {}).get("text", "") for block in sent_blocks)
+
     @override_settings(SLACK_COMMANDS_ENABLED=False)
     def test_handler_when_commands_disabled(self, mock_slack_client, mock_slack_command):
         ack = MagicMock()
