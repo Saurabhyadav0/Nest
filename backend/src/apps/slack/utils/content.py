@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import logging
 from functools import lru_cache
-from urllib.parse import urljoin
+from urllib.parse import quote
 
 import requests
 import yaml
 from django.core.cache import cache
-from lxml import etree, html
 from requests.exceptions import RequestException
 
-from apps.common.constants import OWASP_NEWS_URL
+from apps.common.constants import OWASP_NEWS_API_URL, OWASP_NEWS_URL
 
 logger: logging.Logger = logging.getLogger(__name__)
 
@@ -66,36 +65,23 @@ def get_news_data(limit: int = 10, timeout: float | None = 30) -> list[dict[str,
         return cached
 
     try:
-        response = requests.get(OWASP_NEWS_URL, timeout=timeout)
+        response = requests.get(OWASP_NEWS_API_URL, params={"limit": limit}, timeout=timeout)
         response.raise_for_status()
-        if not response.content:
-            return []
-        tree = html.fromstring(response.content)
-        h2_tags = tree.xpath("//h2")
-
-        items_total = 0
-        items = []
-        for h2 in h2_tags:
-            if anchor := h2.xpath(".//a[@href]"):
-                author_tag = h2.xpath("./following-sibling::p[@class='author']")
-                items.append(
-                    {
-                        "author": author_tag[0].text_content().strip() if author_tag else "",
-                        "title": anchor[0].text_content().strip(),
-                        "url": urljoin(OWASP_NEWS_URL, anchor[0].get("href")),
-                    }
-                )
-                items_total += 1
-
-            if items_total == limit:
-                break
-
+        items = [
+            {
+                "author": post.get("author_name") or "",
+                "title": post["title"].strip(),
+                "url": f"{OWASP_NEWS_URL}/{quote(post['slug'])}",
+            }
+            for post in response.json()["posts"][:limit]
+            if post.get("title") and post.get("slug")
+        ]
         cache.set(cache_key, items, timeout=CACHE_TTL_SECONDS)
-    except etree.ParserError:
-        logger.exception("Unable to parse OWASP news HTML", extra={"url": OWASP_NEWS_URL})
+    except (AttributeError, KeyError, TypeError, ValueError):
+        logger.exception("Unable to parse OWASP news data", extra={"url": OWASP_NEWS_API_URL})
         return []
     except RequestException:
-        logger.exception("Unable to fetch OWASP news data", extra={"url": OWASP_NEWS_URL})
+        logger.exception("Unable to fetch OWASP news data", extra={"url": OWASP_NEWS_API_URL})
         return []
     else:
         return items

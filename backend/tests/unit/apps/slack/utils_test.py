@@ -1,13 +1,11 @@
 from unittest.mock import Mock
-from urllib.parse import urljoin
 
 import pytest
 import yaml
 from django.core.cache import cache
-from lxml.etree import ParserError
 from requests.exceptions import RequestException
 
-from apps.common.constants import OWASP_NEWS_URL
+from apps.common.constants import OWASP_NEWS_API_URL, OWASP_NEWS_URL
 from apps.slack.utils import (
     escape,
     format_links_for_slack,
@@ -29,19 +27,6 @@ MOCK_GSOC_PROJECTS = {
         {"idx_name": "Project2_2024", "idx_url": "https://example.com/proj4"},
     ],
 }
-
-MOCK_HTML_CONTENT = """
-<html>
-    <body>
-        <h2><a href="/news1">News Title 1</a></h2>
-        <p class="author">Author 1</p>
-        <h2><a href="/news2">News Title 2</a></h2>
-        <p class="author">Author 2</p>
-        <h2><a href="/news3">News Title 3</a></h2>
-        <p class="author">Author 3</p>
-    </body>
-</html>
-"""
 
 MOCK_STAFF_YAML = """
 - name: John Doe
@@ -272,55 +257,43 @@ class TestGetNewsData:
         """Clear Django cache before each news test."""
         cache.clear()
 
+    @staticmethod
+    def mock_news_response(monkeypatch, payload):
+        mock_response = Mock()
+        mock_response.json = Mock(return_value=payload)
+        mock_get = Mock(return_value=mock_response)
+        monkeypatch.setattr("requests.get", mock_get)
+        return mock_get
+
     def test_get_news_data(self, monkeypatch):
         """Test getting news data with mocked response."""
-        mock_response = Mock()
-        mock_response.content = MOCK_HTML_CONTENT.encode()
-        mock_response.raise_for_status = Mock()
-
-        mock_get = Mock(return_value=mock_response)
-
-        monkeypatch.setattr("requests.get", mock_get)
+        posts = [
+            {"author_name": f"Author {i}", "slug": f"news-{i}", "title": f"News Title {i}"}
+            for i in range(1, 4)
+        ]
+        mock_get = self.mock_news_response(monkeypatch, {"posts": posts})
 
         result = get_news_data()
-        length = 3
-        assert len(result) == length
-        assert result[0]["title"] == "News Title 1"
-        assert result[0]["author"] == "Author 1"
-        assert result[0]["url"] == urljoin(OWASP_NEWS_URL, "/news1")
+        assert len(result) == 3
+        assert result[0] == {
+            "author": "Author 1",
+            "title": "News Title 1",
+            "url": f"{OWASP_NEWS_URL}/news-1",
+        }
+        mock_get.assert_called_with(OWASP_NEWS_API_URL, params={"limit": 10}, timeout=30)
 
-        length = 2
-        result_limited = get_news_data(limit=2)
-        assert len(result_limited) == length
+        assert len(get_news_data(limit=2)) == 2
+        assert get_news_data() == result
+        assert mock_get.call_count == 2
 
-        mock_get.assert_called_with(OWASP_NEWS_URL, timeout=30)
-        result2 = get_news_data()
-        assert mock_get.call_count == length
-        assert result == result2
+    def test_get_news_data_skips_incomplete_posts(self, monkeypatch):
+        """Test posts without a title or slug are skipped."""
+        self.mock_news_response(
+            monkeypatch,
+            {"posts": [{"title": "No slug"}, {"slug": "no-title"}, {"slug": "ok", "title": "Ok"}]},
+        )
 
-    def test_get_news_data_with_missing_anchor(self, monkeypatch):
-        """Test getting news data when h2 tags don't have anchors."""
-        mock_html = """
-        <html>
-            <body>
-                <h2>Title without anchor</h2>
-                <p class="author">Author 1</p>
-                <h2><a href="/news2">Title with anchor</a></h2>
-                <p class="author">Author 2</p>
-            </body>
-        </html>
-        """
-        mock_response = Mock()
-        mock_response.content = mock_html.encode()
-        mock_response.raise_for_status = Mock()
-        mock_get = Mock(return_value=mock_response)
-
-        monkeypatch.setattr("requests.get", mock_get)
-
-        result = get_news_data()
-
-        assert len(result) == 1
-        assert result[0]["title"] == "Title with anchor"
+        assert get_news_data() == [{"author": "", "title": "Ok", "url": f"{OWASP_NEWS_URL}/ok"}]
 
     @pytest.mark.parametrize("limit", [0, -1])
     def test_get_news_data_rejects_non_positive_limit(self, limit, monkeypatch):
@@ -340,27 +313,10 @@ class TestGetNewsData:
         assert get_news_data() == []
         assert mock_get.call_count == 2
 
-    def test_get_news_data_empty_response_body(self, monkeypatch):
-        """Test get_news_data returns [] for HTTP 200 with an empty body."""
-        mock_response = Mock()
-        mock_response.content = b""
-        mock_response.raise_for_status = Mock()
-        mock_get = Mock(return_value=mock_response)
-        monkeypatch.setattr("requests.get", mock_get)
-
-        assert get_news_data() == []
-        mock_get.assert_called_once_with(OWASP_NEWS_URL, timeout=30)
-
-    def test_get_news_data_parser_error(self, monkeypatch):
-        """Test get_news_data returns [] when HTML parsing fails."""
-        mock_response = Mock()
-        mock_response.content = b"<html>"
-        mock_response.raise_for_status = Mock()
-        monkeypatch.setattr("requests.get", Mock(return_value=mock_response))
-        monkeypatch.setattr(
-            "apps.slack.utils.content.html.fromstring",
-            Mock(side_effect=ParserError("bad html")),
-        )
+    @pytest.mark.parametrize("payload", [{}, [], {"posts": None}, {"posts": ["text"]}])
+    def test_get_news_data_unexpected_payload(self, payload, monkeypatch):
+        """Test get_news_data returns [] for an unexpected response shape."""
+        self.mock_news_response(monkeypatch, payload)
 
         assert get_news_data() == []
 
