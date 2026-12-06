@@ -170,3 +170,12 @@ class TestPostModel:
         mock_queryset.order_by.assert_called_once_with("-published_at")
 
         assert result == [past_post]
+
+    @pytest.mark.parametrize("new_url_taken", [True, False])
+    @patch("apps.owasp.models.post.Post.objects")
+    def test_change_url(self, mock_objects, new_url_taken):
+        mock_objects.filter.return_value.exists.return_value = new_url_taken
+
+        Post.change_url("old", "new")
+
+        assert mock_objects.filter.return_value.update.called is not new_url_taken

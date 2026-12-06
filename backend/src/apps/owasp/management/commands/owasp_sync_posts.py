@@ -2,15 +2,25 @@
 
 import json
 import re
+from datetime import UTC, date, datetime
 from typing import Any
+from urllib.parse import quote, unquote
 
 import yaml
 import yaml.scanner
 from django.core.management.base import BaseCommand
+from django.utils.dateparse import parse_datetime
 
 from apps.common.constants import OWASP_BLOG_URL, OWASP_URL
 from apps.github.utils import get_repository_file_content
 from apps.owasp.models.post import Post
+
+POST_PATH_PATTERN = re.compile(
+    r"https://raw\.githubusercontent\.com/OWASP/owasp\.github\.io/main/_posts/"
+    r"(\d{4})-(\d{2})-(\d{2})-"
+    r"(.+)"
+    r"\.md$"
+)
 
 
 class Command(BaseCommand):
@@ -26,30 +36,58 @@ class Command(BaseCommand):
         """
         return f"{OWASP_URL}{author_image_url}" if author_image_url else ""
 
-    def get_blog_url(self, path: str) -> str:
-        """Return OWASP blog URL for a given path.
+    def get_blog_url(self, path: str, metadata: dict[str, Any]) -> str:
+        """Return OWASP blog URL for a given post.
+
+        The website uses Jekyll's default permalink: /categories/year/month/day/name.html.
 
         Args:
             path (str): The file path of the blog post.
+            metadata (dict): The post front matter.
 
         Returns:
             str: The full URL of the blog post.
 
         """
-        pattern = re.compile(
-            r"(https://raw\.githubusercontent\.com/OWASP/owasp\.github\.io/main/_posts/)"
-            r"(\d{4})-(\d{2})-(\d{2})-"
-            r"(.+)"
-            r"\.md$"
-        )
-        match = pattern.match(path)
+        match = POST_PATH_PATTERN.match(path)
+        if not match:
+            return path
 
-        return (
-            f"{OWASP_BLOG_URL}/{match.group(2)}/{match.group(3)}/{match.group(4)}/"
-            f"{match.group(5)}.html"
-            if match
-            else path
-        )
+        year, month, day, name = match.groups()
+        published_on = metadata.get("date")
+        # YAML keeps dates like "2022-03-25 00:00:00-0700" as strings.
+        if isinstance(published_on, str):
+            published_on = parse_datetime(published_on)
+        if isinstance(published_on, datetime) and published_on.tzinfo:
+            published_on = published_on.astimezone(UTC)
+        if isinstance(published_on, date):
+            year, month, day = published_on.strftime("%Y-%m-%d").split("-")
+
+        if category := metadata.get("category"):
+            categories = [category]
+        else:
+            categories = metadata.get("categories") or []
+            if isinstance(categories, str):
+                categories = categories.split()
+
+        # The name comes from the download URL, so it is already percent-encoded.
+        segments = [*(str(c) for c in categories), year, month, day, f"{unquote(name)}.html"]
+
+        return f"{OWASP_URL}/{'/'.join(quote(segment) for segment in segments)}"
+
+    def get_legacy_blog_url(self, path: str) -> str:
+        """Return the URL built from the file name only, as stored by earlier syncs.
+
+        Args:
+            path (str): The file path of the blog post.
+
+        Returns:
+            str: The URL previously saved for the blog post.
+
+        """
+        match = POST_PATH_PATTERN.match(path)
+
+        return f"{OWASP_BLOG_URL}/{'/'.join(match.groups())}.html" if match else path
 
     def handle(self, *args, **options) -> None:
         """Handle the command execution.
@@ -86,12 +124,13 @@ class Command(BaseCommand):
             except yaml.scanner.ScannerError:
                 metadata = {}
 
+            url = self.get_blog_url(download_url, metadata)
             data = {
                 "author_image_url": self.get_author_image_url(metadata.get("author_image", "")),
                 "author_name": metadata.get("author"),
                 "published_at": metadata.get("date"),
                 "title": metadata.get("title"),
-                "url": self.get_blog_url(download_url),
+                "url": url,
             }
 
             if not all([data["title"], data["published_at"], data["author_name"], data["url"]]):
@@ -101,6 +140,10 @@ class Command(BaseCommand):
                     )
                 )
                 continue
+
+            legacy_url = self.get_legacy_blog_url(download_url)
+            if url != legacy_url:
+                Post.change_url(legacy_url, url)
 
             posts.append(Post.update_data(data, save=False))
 

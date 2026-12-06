@@ -37,6 +37,12 @@ class Post(BulkSaveModel, TimestampedModel):
         BulkSaveModel.bulk_save(Post, posts, fields=fields)
 
     @staticmethod
+    def change_url(old_url: str, new_url: str) -> None:
+        """Move a post to a new URL unless another post already uses it."""
+        if not Post.objects.filter(url=new_url).exists():
+            Post.objects.filter(url=old_url).update(url=new_url)
+
+    @staticmethod
     def recent_posts():
         """Get recent posts."""
         return Post.objects.filter(
